@@ -302,6 +302,19 @@ function parsePinLine(raw) {
   return { type: "info", text: line };
 }
 
+function hasNonRegularEntry(dir) {
+  for (const name of readdirSync(dir)) {
+    const p = join(dir, name);
+    const st = lstatSync(p);
+    if (st.isDirectory()) {
+      if (hasNonRegularEntry(p)) return true;
+    } else if (!st.isFile()) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // Extract an uploaded archive (.zip, .tar, .tar.gz, .tgz) into a temp dir.
 // If the archive wraps everything in a single top-level folder, use that
 // folder as the site root so index.html sits at the top.
@@ -329,6 +342,10 @@ async function extractArchive(archivePath, originalName) {
   if (lastErr) {
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
     throw new Error(`Failed to extract archive: ${lastErr.stderr?.trim() || lastErr.message}`);
+  }
+  if (hasNonRegularEntry(tmpDir)) {
+    await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    throw new Error("Archive contains links or special files, which are not allowed");
   }
   const entries = readdirSync(tmpDir).filter((n) => !n.startsWith("."));
   if (entries.length === 1 && statSync(join(tmpDir, entries[0])).isDirectory() && !existsSync(join(tmpDir, "index.html"))) {

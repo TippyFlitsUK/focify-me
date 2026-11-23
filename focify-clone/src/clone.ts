@@ -1,5 +1,14 @@
 import { mkdirSync, writeFileSync, existsSync, readFileSync, readdirSync, statSync, renameSync } from "node:fs";
-import { join, dirname, extname } from "node:path";
+import { join, dirname, extname, resolve, sep } from "node:path";
+
+function safeJoin(outDir: string, localPath: string): string {
+  const root = resolve(outDir);
+  const full = resolve(root, localPath);
+  if (full !== root && !full.startsWith(root + sep)) {
+    throw new Error("path escapes output dir");
+  }
+  return full;
+}
 import { URL } from "node:url";
 import { step, success, info, c } from "./ui.js";
 import { assertPublicUrl, guardedFetch, startGuardProxy } from "./netguard.js";
@@ -127,7 +136,13 @@ function urlToLocalPath(urlStr: string, canonicalOrigin: string): string {
     // Same-origin -- decode percent-encoded characters so the file on disk
     // matches the unencoded src attributes in the HTML (e.g. spaces in
     // filenames: "moi voyage.svg" not "moi%20voyage.svg").
-    pathname = decodeURIComponent(pathname).replace(/^\//, "");
+    const decoded = decodeURIComponent(pathname).replace(/\\/g, "/");
+    const trailingSlash = decoded.endsWith("/");
+    pathname = decoded
+      .split("/")
+      .filter((s) => s && s !== "." && s !== "..")
+      .join("/");
+    if (pathname && trailingSlash) pathname += "/";
     if (!pathname || pathname.endsWith("/")) {
       pathname = join(pathname, "index.html");
     } else if (!extname(pathname)) {
@@ -217,7 +232,7 @@ function saveAsset(
     assetMap.set(ns, localPath);
     assetMap.set(ns.split("?")[0], localPath);
   }
-  const fullPath = join(outDir, localPath);
+  const fullPath = safeJoin(outDir, localPath);
   mkdirSafe(dirname(fullPath));
   writeFileSync(fullPath, body);
   return { localPath, bytes: body.length };
@@ -834,7 +849,7 @@ export async function clone(config: CloneConfig): Promise<CloneResult> {
           assetMap.set(asset.url, pagePath);
           assetMap.set(currentUrl, pagePath);
           assetMap.set(currentUrl + "/", pagePath);
-          const fullPath = join(outDir, pagePath);
+          const fullPath = safeJoin(outDir, pagePath);
           mkdirSafe(dirname(fullPath));
           writeFileSync(fullPath, asset.body);
           totalSize += asset.body.length;
@@ -852,7 +867,7 @@ export async function clone(config: CloneConfig): Promise<CloneResult> {
           assetMap.set(nextSrc.split("?")[0], localPath);
         }
 
-        const fullPath = join(outDir, localPath);
+        const fullPath = safeJoin(outDir, localPath);
         mkdirSafe(dirname(fullPath));
         writeFileSync(fullPath, asset.body);
         totalSize += asset.body.length;
@@ -926,7 +941,7 @@ export async function clone(config: CloneConfig): Promise<CloneResult> {
       // use page.content() as a last resort.
       if (!htmlPages.has(currentUrl)) {
         const html = await page.content();
-        const fullPath = join(outDir, pagePath);
+        const fullPath = safeJoin(outDir, pagePath);
         mkdirSafe(dirname(fullPath));
         writeFileSync(fullPath, html);
         totalSize += Buffer.byteLength(html);
@@ -969,7 +984,7 @@ export async function clone(config: CloneConfig): Promise<CloneResult> {
     if (extname(localPath).toLowerCase() !== ".css") continue;
     if (scannedCss.has(localPath)) continue;
     scannedCss.add(localPath);
-    const cssPath = join(outDir, localPath);
+    const cssPath = safeJoin(outDir, localPath);
     if (!existsSync(cssPath)) continue;
     try {
       extractUrlRefs(readFileSync(cssPath, "utf-8"), cssOrigUrl);
@@ -980,7 +995,7 @@ export async function clone(config: CloneConfig): Promise<CloneResult> {
   const styleTagRe = /<style[^>]*>([\s\S]*?)<\/style>/gi;
   for (const [pageOrigUrl, localPath] of assetMap) {
     if (extname(localPath).toLowerCase() !== ".html") continue;
-    const htmlPath = join(outDir, localPath);
+    const htmlPath = safeJoin(outDir, localPath);
     if (!existsSync(htmlPath)) continue;
     try {
       const html = readFileSync(htmlPath, "utf-8");
@@ -1085,7 +1100,7 @@ export async function clone(config: CloneConfig): Promise<CloneResult> {
   for (const [origUrl, localPath] of htmlPages) {
     rewriteCount++;
     info(`  ${rewriteCount}/${totalPages} ${localPath}`);
-    const fullPath = join(outDir, localPath);
+    const fullPath = safeJoin(outDir, localPath);
     if (!existsSync(fullPath)) continue;
 
     let html = readFileSync(fullPath, "utf-8");
@@ -1404,7 +1419,7 @@ export async function clone(config: CloneConfig): Promise<CloneResult> {
     processedCss.add(localPath);
     cssCount++;
     info(`  ${cssCount} ${localPath}`);
-    const fullPath = join(outDir, localPath);
+    const fullPath = safeJoin(outDir, localPath);
     if (!existsSync(fullPath)) continue;
     try {
       let css = readFileSync(fullPath, "utf-8");
@@ -1423,7 +1438,7 @@ export async function clone(config: CloneConfig): Promise<CloneResult> {
   if (detectedDefaultLocale && detectedLocaleCodes.length > 0) {
     const defLoc = detectedDefaultLocale;
     const locPrefixes = detectedLocaleCodes.map(code => `${code}/`);
-    const defLocDir = join(outDir, defLoc);
+    const defLocDir = safeJoin(outDir, defLoc);
 
     let mirrorCount = 0;
 
@@ -1485,7 +1500,7 @@ export async function clone(config: CloneConfig): Promise<CloneResult> {
     const visitedPages = [...visited];
     for (let i = 1; i <= Math.min(visited.size, 5); i++) {
       const pagePath = urlToLocalPath(visitedPages[i - 1], canonicalOrigin);
-      const filePath = join(outDir, pagePath);
+      const filePath = safeJoin(outDir, pagePath);
       if (!existsSync(filePath)) continue;
 
       const page = await context.newPage();
