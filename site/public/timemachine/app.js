@@ -31,7 +31,7 @@ async function getJson(url, init) {
 const sql = (q) => getJson(`${OBS}/sql`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ network: NET.obs, sql: q }) }).then((j) => j.rows || []);
 
 const HEAD_SQL = 'SELECT block_number AS head FROM (SELECT block_number FROM pdp_possession_proven ORDER BY block_number DESC LIMIT 1) a UNION ALL SELECT block_number FROM (SELECT block_number FROM pdp_next_proving_period ORDER BY block_number DESC LIMIT 1) b ORDER BY head DESC LIMIT 1';
-const SETS_SQL = `SELECT d.data_set_id, d.provider_id, d.metadata::jsonb ->> '${KEY}' AS site, (SELECT MAX(p.timestamp) FROM pdp_possession_proven p WHERE p.set_id = d.data_set_id) AS last_proof FROM fwss_data_set_created d WHERE lower(d.payer) IN (${ACCOUNTS.map((a) => `'${a.toLowerCase()}'`).join(', ')}) AND d.metadata::jsonb ->> '${KEY}' IS NOT NULL AND NOT EXISTS (SELECT 1 FROM fwss_pdp_payment_terminated t WHERE t.data_set_id = d.data_set_id) ORDER BY d.data_set_id`;
+const SETS_SQL = `SELECT d.data_set_id, d.provider_id, lower(d.payer) AS payer, d.metadata::jsonb ->> '${KEY}' AS site, (SELECT MAX(p.timestamp) FROM pdp_possession_proven p WHERE p.set_id = d.data_set_id) AS last_proof FROM fwss_data_set_created d WHERE lower(d.payer) IN (${ACCOUNTS.map((a) => `'${a.toLowerCase()}'`).join(', ')}) AND d.metadata::jsonb ->> '${KEY}' IS NOT NULL AND NOT EXISTS (SELECT 1 FROM fwss_pdp_payment_terminated t WHERE t.data_set_id = d.data_set_id) ORDER BY d.data_set_id`;
 const piecesSql = (ids) => `WITH rm AS (SELECT r.set_id, jsonb_array_elements_text(r.piece_ids::jsonb)::bigint AS piece_id FROM pdp_pieces_removed r WHERE r.set_id IN (${ids})) SELECT x.data_set_id, x.piece_id, x.raw_size, x.timestamp, x.block_number, x.tx_hash, x.metadata FROM fwss_piece_added x LEFT JOIN rm ON rm.set_id = x.data_set_id AND rm.piece_id = x.piece_id WHERE x.data_set_id IN (${ids}) AND rm.piece_id IS NULL ORDER BY x.timestamp`;
 
 const state = { sites: [], site: null, head: null, providers: {} };
@@ -86,7 +86,16 @@ async function load() {
       const entry = bySite.get(s.site); entry.sets.push(s); entry.versions.push(...versions);
     }
     state.sites = [...bySite.values()];
-    for (const entry of state.sites) entry.versions.sort((a, b) => Number(a.timestamp) - Number(b.timestamp));
+    const current = ACCOUNTS[0].toLowerCase();
+    for (const entry of state.sites) {
+      const byCid = new Map();
+      for (const v of entry.versions.sort((a, b) => Number(a.timestamp) - Number(b.timestamp))) {
+        const first = byCid.get(v.cid);
+        if (!first) byCid.set(v.cid, v);
+        else if (first.set.payer !== current && v.set.payer === current) first.set = v.set;
+      }
+      entry.versions = [...byCid.values()];
+    }
     if (!state.sites.length) { $('empty').hidden = false; return; }
     $('sites').innerHTML = state.sites.map((s) => `<button type="button" class="tab" data-site="${esc(s.site)}">${esc(s.site)} <span>${s.versions.length}</span></button>`).join('');
     for (const b of $('sites').children) b.onclick = () => pick(state.sites.find((s) => s.site === b.dataset.site));
