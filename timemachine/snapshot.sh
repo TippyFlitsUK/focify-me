@@ -6,6 +6,8 @@ CLONE="${FOCIFY_CLONE_CLI:-$ROOT/focify-clone/dist/cli.js}"
 PIN="${FILECOIN_PIN_CLI:-$ROOT/node_modules/.bin/filecoin-pin}"
 MAX_PAGES="${TIMEMACHINE_MAX_PAGES:-100}"
 PIN_OPTS=(--network calibration --copies 1 --provider-id 9)
+CRED="${FOCIFY_CREDENTIALS_FILE:-$ROOT/.focify_credentials}"
+[[ -f "$CRED" ]] && PIN_OPTS+=(--credentials-file "$CRED")
 mkdir -p "$WORK/work"
 
 while read -r url; do
