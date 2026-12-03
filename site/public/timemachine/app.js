@@ -44,14 +44,14 @@ function proof(set) {
 }
 function show(i) {
   const s = state.site; const v = s.versions[i]; if (!v) return;
-  const provider = state.providers[s.provider_id];
+  const set = v.set; const provider = state.providers[set.provider_id];
   $('pos').textContent = `Version ${i + 1} of ${s.versions.length}`;
   $('version').innerHTML = `<p class="big">${when(v.timestamp)}</p>
     <dl class="kv">
       <div><dt>Size</dt><dd>${bytes(v.raw_size)}</dd></div>
       <div><dt>Stored in block</dt><dd>${num(v.block_number)}</dd></div>
-      <div><dt>Storage proof</dt><dd class="proofcell">${proof(s)}</dd></div>
-      <div><dt>Held by</dt><dd>#${esc(s.provider_id)}${provider ? ' ' + esc(provider) : ''}</dd></div>
+      <div><dt>Storage proof</dt><dd class="proofcell">${proof(set)}</dd></div>
+      <div><dt>Held by</dt><dd>#${esc(set.provider_id)}${provider ? ' ' + esc(provider) : ''}</dd></div>
     </dl>
     <p class="fine">Content address <span class="mono">${esc(v.cid)}</span></p>
     <a class="visit-btn" href="https://${esc(v.cid)}.ipfs.inbrowser.link/" target="_blank">Open this version</a>
@@ -66,7 +66,10 @@ function pick(site) {
   $('ticks').innerHTML = site.versions.map((v, i) => `<button type="button" class="tick" data-i="${i}" title="${esc(when(v.timestamp))}"></button>`).join('');
   for (const t of $('ticks').children) t.onclick = () => { slider.value = t.dataset.i; show(Number(t.dataset.i)); };
   $('range').textContent = n ? `${when(site.versions[0].timestamp)} to ${when(site.versions[n - 1].timestamp)}` : '';
-  $('note').textContent = `One data set for this site: #${site.data_set_id} on the ${NET.label}, as of block ${state.head}. Every snapshot is a new piece in it. Proofs cover the data set as a whole.`;
+  const ids = site.sets.map((x) => `#${x.data_set_id}`);
+  $('note').textContent = ids.length === 1
+    ? `One data set for this site: ${ids[0]} on the ${NET.label}, as of block ${state.head}. Every snapshot is a new piece in it. Proofs cover the data set as a whole.`
+    : `${ids.length} data sets for this site: ${ids.join(', ')} on the ${NET.label}, as of block ${state.head}. Every snapshot is a new piece in one of them. Proofs cover each data set as a whole.`;
   show(n - 1);
 }
 async function load() {
@@ -75,7 +78,15 @@ async function load() {
     state.head = head.length ? Number(head[0].head) : null;
     if (!sets.length) { $('empty').hidden = false; return; }
     const pieces = await sql(piecesSql(sets.map((s) => Number(s.data_set_id)).join(',')));
-    state.sites = sets.map((s) => ({ ...s, versions: pieces.filter((p) => p.data_set_id === s.data_set_id).map((p) => { let m = {}; try { m = JSON.parse(p.metadata || '{}'); } catch (e) {} return { ...p, cid: m.ipfsRootCID }; }).filter((p) => p.cid) })).filter((s) => s.versions.length);
+    const bySite = new Map();
+    for (const s of sets) {
+      const versions = pieces.filter((p) => p.data_set_id === s.data_set_id).map((p) => { let m = {}; try { m = JSON.parse(p.metadata || '{}'); } catch (e) {} return { ...p, cid: m.ipfsRootCID, set: s }; }).filter((p) => p.cid);
+      if (!versions.length) continue;
+      if (!bySite.has(s.site)) bySite.set(s.site, { site: s.site, sets: [], versions: [] });
+      const entry = bySite.get(s.site); entry.sets.push(s); entry.versions.push(...versions);
+    }
+    state.sites = [...bySite.values()];
+    for (const entry of state.sites) entry.versions.sort((a, b) => Number(a.timestamp) - Number(b.timestamp));
     if (!state.sites.length) { $('empty').hidden = false; return; }
     $('sites').innerHTML = state.sites.map((s) => `<button type="button" class="tab" data-site="${esc(s.site)}">${esc(s.site)} <span>${s.versions.length}</span></button>`).join('');
     for (const b of $('sites').children) b.onclick = () => pick(state.sites.find((s) => s.site === b.dataset.site));
