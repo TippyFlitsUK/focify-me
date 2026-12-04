@@ -1,6 +1,6 @@
 const OBS = 'https://observer.yablu.net';
 const NET = { obs: 'calibnet', label: 'Calibration testnet' };
-const ACCOUNTS = ['0xCf68f22Ed7EDE5D6865cEf0071891992B8716dc3', '0x12e83C954051B7c91F70d001F80dc9Ff91737b83'];
+const ACCOUNTS = ['0xCf68f22Ed7EDE5D6865cEf0071891992B8716dc3'];
 const KEY = 'timemachine';
 const PROOF_STALE_SECONDS = 6 * 3600;
 const TIMEOUT_MS = 25000;
