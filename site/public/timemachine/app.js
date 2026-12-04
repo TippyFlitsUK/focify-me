@@ -34,6 +34,8 @@ const HEAD_SQL = 'SELECT block_number AS head FROM (SELECT block_number FROM pdp
 const SETS_SQL = `SELECT d.data_set_id, d.provider_id, lower(d.payer) AS payer, d.metadata::jsonb ->> '${KEY}' AS site, (SELECT MAX(p.timestamp) FROM pdp_possession_proven p WHERE p.set_id = d.data_set_id) AS last_proof FROM fwss_data_set_created d WHERE lower(d.payer) IN (${ACCOUNTS.map((a) => `'${a.toLowerCase()}'`).join(', ')}) AND d.metadata::jsonb ->> '${KEY}' IS NOT NULL AND NOT EXISTS (SELECT 1 FROM fwss_pdp_payment_terminated t WHERE t.data_set_id = d.data_set_id) ORDER BY d.data_set_id`;
 const piecesSql = (ids) => `WITH rm AS (SELECT r.set_id, jsonb_array_elements_text(r.piece_ids::jsonb)::bigint AS piece_id FROM pdp_pieces_removed r WHERE r.set_id IN (${ids})) SELECT x.data_set_id, x.piece_id, x.raw_size, x.timestamp, x.block_number, x.tx_hash, x.metadata FROM fwss_piece_added x LEFT JOIN rm ON rm.set_id = x.data_set_id AND rm.piece_id = x.piece_id WHERE x.data_set_id IN (${ids}) AND rm.piece_id IS NULL ORDER BY x.timestamp`;
 
+const FIRST_SQL = `SELECT x.metadata::jsonb ->> 'ipfsRootCID' AS cid, MIN(x.timestamp) AS first_seen FROM fwss_piece_added x WHERE x.data_set_id IN (SELECT d.data_set_id FROM fwss_data_set_created d WHERE d.metadata::jsonb ->> '${KEY}' IS NOT NULL) GROUP BY 1`;
+
 const state = { sites: [], site: null, head: null, providers: {} };
 
 function proof(set) {
@@ -77,10 +79,11 @@ async function load() {
     const [head, sets] = await Promise.all([sql(HEAD_SQL), sql(SETS_SQL)]);
     state.head = head.length ? Number(head[0].head) : null;
     if (!sets.length) { $('empty').hidden = false; return; }
-    const pieces = await sql(piecesSql(sets.map((s) => Number(s.data_set_id)).join(',')));
+    const [pieces, firsts] = await Promise.all([sql(piecesSql(sets.map((s) => Number(s.data_set_id)).join(','))), sql(FIRST_SQL).catch(() => [])]);
+    const firstSeen = new Map(firsts.map((f) => [f.cid, Number(f.first_seen)]));
     const bySite = new Map();
     for (const s of sets) {
-      const versions = pieces.filter((p) => p.data_set_id === s.data_set_id).map((p) => { let m = {}; try { m = JSON.parse(p.metadata || '{}'); } catch (e) {} return { ...p, cid: m.ipfsRootCID, set: s }; }).filter((p) => p.cid);
+      const versions = pieces.filter((p) => p.data_set_id === s.data_set_id).map((p) => { let m = {}; try { m = JSON.parse(p.metadata || '{}'); } catch (e) {} const first = firstSeen.get(m.ipfsRootCID); return { ...p, timestamp: first && first < Number(p.timestamp) ? first : p.timestamp, cid: m.ipfsRootCID, set: s }; }).filter((p) => p.cid);
       if (!versions.length) continue;
       if (!bySite.has(s.site)) bySite.set(s.site, { site: s.site, sets: [], versions: [] });
       const entry = bySite.get(s.site); entry.sets.push(s); entry.versions.push(...versions);
